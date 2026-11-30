@@ -1566,9 +1566,15 @@ class StaticSharePlugin extends Plugin {
 
   async onLayoutReady() {
     const self = this;
+    // v1.5.13：SiYuan 没有内置 iconShare，顶栏会显示空图标；注册插件自己的纸飞机图标。
+    try {
+      this.addIcons('<symbol id="iconLightShare" viewBox="0 0 32 32"><path d="M4.4 12.8 27.6 4.4 19.2 27.6 14.4 17.8 4.4 12.8Z" fill="currentColor"/></symbol>');
+    } catch (error) {
+      this.log("注册顶栏图标失败: " + ((error && error.message) || error));
+    }
     this.addTopBar({
       id: "staticShare",
-      icon: "iconShare",
+      icon: "iconLightShare",
       title: t("topbar.title"),
       position: "right",
       callback: function () { self.publishFromToolbar(); },
