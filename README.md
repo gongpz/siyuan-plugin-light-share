@@ -1,4 +1,4 @@
-# 轻态分享 · Light Share
+﻿# 轻态分享 · Light Share
 
 > 思源文档 → 独立静态网页。访客无需登录，支持密码、图片、公式与代码高亮。
 
@@ -280,7 +280,7 @@ node tools/selfcheck.js
 node tools/runtime-verify.js
 ```
 
-当前自检结果：`selfcheck` **118 通过 / 0 失败**，`runtime-verify` **25 通过 / 0 失败**。
+当前自检结果：`selfcheck` **122 通过 / 0 失败**，`runtime-verify` **25 通过 / 0 失败**。
 
 图标来源：`design/icon-source.png`；版本：**1.6.0**。
 
