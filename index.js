@@ -279,11 +279,20 @@ async function getBytes(url, init) {
   const response = await fetch(url, options);
   if (response.status === 202 || !response.ok) throw new Error("HTTP " + response.status + " " + url);
   const type = response.headers.get("content-type") || "";
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  // JSON 既可能是错误响应（{code,msg}），也可能是真实静态文件（如 _static/manifest.json）。
+  // 只有带非 0 code 的 JSON 才当错误，不能按 Content-Type 一律拒绝。
   if (type.indexOf("application/json") > -1) {
-    const json = await response.json();
-    throw new Error(json.msg || "读取失败 " + url);
+    let jsonError = null;
+    try {
+      const json = JSON.parse(decodeUtf8(bytes));
+      if (json && typeof json.code !== "undefined" && json.code !== 0) {
+        jsonError = new Error(json.msg || "读取失败 " + url);
+      }
+    } catch (error) { /* 合法 JSON 文件解析失败时按原始字节返回 */ }
+    if (jsonError) throw jsonError;
   }
-  return new Uint8Array(await response.arrayBuffer());
+  return bytes;
 }
 
 async function putBytes(path, content, isDir) {
