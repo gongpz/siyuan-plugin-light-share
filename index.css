@@ -61,6 +61,15 @@
   border-top: 1px solid var(--ss-border);
 }
 
+.ss-panel h4.ss-subhead {
+  margin: 18px 0 10px;
+  padding-top: 14px;
+  border-top: 1px dashed var(--ss-border);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ss-ink);
+}
+
 .ss-panel h3.ss-group {
   margin: 0 0 12px;
   font-size: 13px;

@@ -127,7 +127,7 @@ const sandbox = {
 };
 vm.createContext(sandbox);
 vm.runInContext(
-  source + "\n;globalThis.__t = {makeSlug, validateSlug, renderPage, pageResources, tocHtml, normalizeContent, PAGE_CSS, PAGE_SKELETON, md5Hex, gateHash, makeGate, gateScriptLines, pageRuntimeScript, protectBadge, qrMatrix, qrSvg, formatPageUrl, stripDuplicateTitle, remoteEnabled, buildStamp, fmt};",
+  source + "\n;globalThis.__t = {makeSlug, validateSlug, renderPage, pageResources, tocHtml, normalizeContent, PAGE_CSS, PAGE_SKELETON, md5Hex, gateHash, makeGate, gateScriptLines, pageRuntimeScript, protectBadge, qrMatrix, qrSvg, formatPageUrl, stripDuplicateTitle, remoteEnabled, buildStamp, fmt, storageModeOf, qiniuEnabled, qiniuKeyOf};",
   sandbox
 );
 const api = sandbox.__t;
@@ -157,6 +157,11 @@ check("md5 兜底为 32 位十六进制", /^[0-9a-f]{32}$/.test(api.md5Hex("siyu
 check("手动 slug 空格被拒绝", api.validateSlug("my note") === "space");
 check("手动 slug 大写被拒绝", api.validateSlug("MyNote") === "chars");
 check("手动 slug 合法形态通过", api.validateSlug("my-note-a3f9c2") === "ok");
+check("默认发布方式为仅本机", api.storageModeOf({}) === "local");
+check("旧 remotePublish=true 迁移为 VPS 发布", api.storageModeOf({ remotePublish: true }) === "vps");
+check("七牛模式需要完整配置", !api.qiniuEnabled({ storageMode: "qiniu" }) &&
+  api.qiniuEnabled({ storageMode: "qiniu", qiniuBucket: "b", qiniuAccessKey: "a", qiniuSecretKey: "s" }));
+check("七牛 key 映射 data/public 到 pathPrefix", api.qiniuKeyOf({ pathPrefix: "public" }, "/data/public/demo/index.html") === "public/demo/index.html");
 
 console.log("\n[6] 生成页静态检查");
 let pageHtml = "";

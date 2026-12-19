@@ -20,6 +20,9 @@ const ASSET_NAME_RE = /^[a-zA-Z0-9._-]+$/;
 const PROGRESS_HARD_TIMEOUT = 180000;
 // 远程直传单次请求超时
 const REMOTE_TIMEOUT = 60000;
+// 桌面端可用 Node crypto 生成七牛签名；浏览器端回退 WebCrypto
+let nodeCrypto = null;
+try { nodeCrypto = require("crypto"); } catch (e) { /* 非 Electron 环境 */ }
 
 // 静态页样式与骨架来自 design/ 目录，已内联以免运行时依赖插件目录内的文件读取
 const PAGE_CSS = "/* ==========================================================================\n   思源笔记 · 静态分享页设计令牌 v1.1「杂志排版式 Editorial / Magazine」\n   --------------------------------------------------------------------------\n   方向：高对比黑白灰基底 + 单一编辑强调色（靛蓝）+ 大字号衬线标题 +\n         首字下沉 / 粗分割线 / 编辑式留白，强调图文层次与视觉冲击。\n   替换说明：本文件整体替换 v1.0「纸墨 Paper & Ink」，不做叠加。\n   --------------------------------------------------------------------------\n   依赖：无。不依赖思源内核 CSS、不依赖 /assets/ /stage/ /appearance/。\n   class 契约：全部沿用工程侧 index.js 生成逻辑中的 sy- 类名，未新增/改名。\n   新增 class：.sy-gate*（密码遮罩）、.sy-expired*（失效页），需工程侧在生成\n   HTML 时带上（详见 siyuan-share-components.md）。\n   --------------------------------------------------------------------------\n   对比度（脚本实算，非估算）：\n     正文 ink/paper 18.88:1 · muted/paper 8.88:1 · subtle/paper 6.03:1\n     强调 accent/paper 7.66:1 · 白字/accent 7.66:1\n     控件边界 border-control：浅色 paper 3.47 / surface 3.32 / sunken 3.04\n     深色 paper 3.71 / surface 3.44 / sunken 3.12（均 ≥3:1，满足 WCAG 1.4.11）\n   ========================================================================== */\n\n/* 0. 主题机制：默认跟随系统，手动切换锁定 data-theme */\n:root { color-scheme: light dark; }\n:root[data-theme=\"light\"] { color-scheme: light; }\n:root[data-theme=\"dark\"]  { color-scheme: dark; }\n\n/* 1. 颜色 · 语义层 */\n:root {\n  --sy-paper:        light-dark(#FFFFFF, #0E0E0F);\n  --sy-surface:      light-dark(#FAFAF8, #171719);\n  --sy-sunken:       light-dark(#F1F0ED, #202023);\n  --sy-overlay:      light-dark(rgba(17,17,17,.52), rgba(0,0,0,.70));\n\n  --sy-ink:          light-dark(#111111, #F5F5F3);      /* 18.88 / 17.68 */\n  --sy-ink-muted:    light-dark(#4A4A48, #B8B8B4);      /* 8.88  / 9.70  */\n  --sy-ink-subtle:   light-dark(#636360, #969692);      /* 6.03  / 6.50  */\n  --sy-ink-invert:   light-dark(#FFFFFF, #0E0E0F);\n\n  /* 装饰性分隔线（不受 WCAG 1.4.11 约束） */\n  --sy-border:        light-dark(#DEDDD9, #2E2E31);\n  --sy-border-strong: light-dark(#BFBEB9, #45454A);\n\n  /* 控件边界专用令牌，≥3:1（WCAG 1.4.11）\n     浅色 #8A8A85：paper 3.47 / surface 3.32 / sunken 3.04\n     深色 #6C6C74：paper 3.71 / surface 3.44 / sunken 3.12 */\n  --sy-border-control: light-dark(#8A8A85, #6C6C74);\n\n  /* 唯一彩色：编辑靛蓝 */\n  --sy-accent:        light-dark(#1B4DB1, #7EA8FF);     /* 7.66 / 8.21 */\n  --sy-accent-hover:  light-dark(#143B8C, #A4C0FF);\n  --sy-accent-soft:   light-dark(#EAF0FC, #16223B);\n  --sy-accent-border: light-dark(#C3D3F5, #2C3E63);\n\n  --sy-selection-bg:  light-dark(#D6E3FF, #26365C);\n  --sy-selection-ink: light-dark(#111111, #F5F5F3);\n\n  --sy-stripe:        light-dark(rgba(17,17,17,.025), rgba(245,245,243,.035));\n  --sy-stripe-strong: light-dark(rgba(17,17,17,.05), rgba(245,245,243,.06));\n\n  /* 代码高亮 token · 浅色（基于 --sy-sunken #F1F0ED） */\n  --sy-code-comment:  #6B6B66;   /* 4.62:1 */\n  --sy-code-keyword:  #9B2C7A;   /* 5.02:1 */\n  --sy-code-string:   #1E6E3C;   /* 4.83:1 */\n  --sy-code-number:   #135E9E;   /* 5.12:1 */\n  --sy-code-func:     #8A5200;   /* 5.07:1 */\n  --sy-code-tag:      #0E6636;   /* 6.31:1 */\n  --sy-code-attr:     #135E9E;\n  --sy-code-punct:    #636360;   /* 5.93:1 */\n  --sy-code-variable: #111111;\n  --sy-code-deleted:  #A12A1E;\n  --sy-code-inserted: #1E6E3C;\n}\n/* 代码高亮 token · 深色（基于 --sy-sunken #202023） */\n:root[data-theme=\"dark\"] {\n  --sy-code-comment: #9A9A96; --sy-code-keyword: #E79ACD; --sy-code-string: #8FD4A6;\n  --sy-code-number: #86C2FF; --sy-code-func: #E8C06A; --sy-code-tag: #7FE5A8;\n  --sy-code-attr: #86C2FF; --sy-code-punct: #B8B8B4; --sy-code-variable: #F5F5F3;\n  --sy-code-deleted: #F09A8C; --sy-code-inserted: #8FD4A6;\n}\n@media (prefers-color-scheme: dark) {\n  :root:not([data-theme=\"light\"]) {\n    --sy-code-comment: #9A9A96; --sy-code-keyword: #E79ACD; --sy-code-string: #8FD4A6;\n    --sy-code-number: #86C2FF; --sy-code-func: #E8C06A; --sy-code-tag: #7FE5A8;\n    --sy-code-attr: #86C2FF; --sy-code-punct: #B8B8B4; --sy-code-variable: #F5F5F3;\n    --sy-code-deleted: #F09A8C; --sy-code-inserted: #8FD4A6;\n  }\n}\n\n/* 语义提示框（Callout）· 6 种 */\n:root {\n  --sy-note-ink:    light-dark(#37506E, #A9C4E6); --sy-note-bg:     light-dark(#EDF1F6, #1A222D); --sy-note-border: light-dark(#CBD8E8, #2C3B4D);\n  --sy-info-ink:    light-dark(#1B4DB1, #93B8FF); --sy-info-bg:     light-dark(#EAF0FC, #151F35); --sy-info-border: light-dark(#C3D3F5, #2A3A5E);\n  --sy-tip-ink:     light-dark(#1C6650, #84D2B2); --sy-tip-bg:      light-dark(#E7F4EE, #12241C); --sy-tip-border:  light-dark(#BEDFD0, #244536);\n  --sy-success-ink: light-dark(#22632C, #92D69C); --sy-success-bg:  light-dark(#EAF4EB, #142415); --sy-success-border: light-dark(#C3DFC7, #28432A);\n  --sy-warning-ink: light-dark(#7A4B08, #E5B45E); --sy-warning-bg:  light-dark(#FBF2DF, #251D10); --sy-warning-border: light-dark(#EBD9AC, #45361C);\n  --sy-error-ink:   light-dark(#A12A1E, #F09A8C); --sy-error-bg:    light-dark(#FCEBE8, #271614); --sy-error-border: light-dark(#F0C9C1, #492723);\n}\n\n/* 2. 字体 —— 衬线标题 + 无衬线正文 + 等宽 */\n:root {\n  --sy-font-body: -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"PingFang SC\",\n                  \"Hiragino Sans GB\", \"Microsoft YaHei UI\", \"Microsoft YaHei\",\n                  \"Source Han Sans SC\", \"Noto Sans SC\", \"WenQuanYi Micro Hei\", sans-serif;\n  --sy-font-display: \"Source Han Serif SC\", \"Noto Serif SC\", \"Songti SC\",\n                     \"STSong\", \"SimSun\", Georgia, \"Times New Roman\", serif;\n  --sy-font-mono: \"JetBrains Mono\", \"Cascadia Mono\", \"SFMono-Regular\", Menlo,\n                  Consolas, \"Liberation Mono\", \"Sarasa Mono SC\",\n                  \"Source Han Mono SC\", \"Noto Sans Mono CJK SC\", monospace;\n\n  /* 杂志式：放大标题级差，形成视觉冲击 */\n  --sy-fs-3xs: 0.6875rem; --sy-fs-2xs: 0.75rem;  --sy-fs-xs: 0.8125rem;\n  --sy-fs-sm:  0.9375rem; --sy-fs-md:  1.0625rem; --sy-fs-lg:  1.25rem;\n  --sy-fs-xl:  1.5rem;    --sy-fs-2xl: 1.875rem;  --sy-fs-3xl: 2.375rem;\n  --sy-fs-4xl: 3rem;      --sy-fs-5xl: 3.75rem;\n\n  --sy-lh-body: 1.78; --sy-lh-tight: 1.15; --sy-lh-heading: 1.25;\n  --sy-lh-code: 1.6;  --sy-lh-caption: 1.5;\n\n  --sy-w-regular: 400; --sy-w-medium: 500; --sy-w-semibold: 600; --sy-w-bold: 700;\n  --sy-track-body: -0.003em; --sy-track-heading: -0.022em;\n  --sy-track-display: -0.03em; --sy-track-label: 0.14em;\n}\n\n/* 3. 间距（4px 基准） */\n:root {\n  --sy-sp-1: 4px;  --sy-sp-2: 8px;  --sy-sp-3: 12px; --sy-sp-4: 16px;\n  --sy-sp-5: 20px; --sy-sp-6: 24px; --sy-sp-8: 32px; --sy-sp-10: 40px;\n  --sy-sp-12: 48px; --sy-sp-16: 64px; --sy-sp-20: 80px; --sy-sp-24: 96px;\n  --sy-para-gap: var(--sy-sp-5); --sy-block-gap: var(--sy-sp-8);\n}\n\n/* 4. 圆角 / 阴影 / 层级 —— 近乎直角，锐利编辑感 */\n:root {\n  --sy-r-xs: 2px; --sy-r-sm: 3px; --sy-r-md: 4px; --sy-r-lg: 6px; --sy-r-full: 999px;\n  --sy-shadow-1: 0 1px 2px light-dark(rgba(17,17,17,.07), rgba(0,0,0,.40));\n  --sy-shadow-2: 0 6px 24px light-dark(rgba(17,17,17,.12), rgba(0,0,0,.52));\n  --sy-shadow-3: 0 16px 48px light-dark(rgba(17,17,17,.16), rgba(0,0,0,.60));\n  --sy-z-base: 0; --sy-z-raised: 10; --sy-z-sticky: 100; --sy-z-toc: 110;\n  --sy-z-drawer: 200; --sy-z-modal: 300; --sy-z-toast: 400; --sy-z-tooltip: 500;\n}\n\n/* 5. 布局 */\n:root {\n  --sy-page-max: 1240px; --sy-measure: 700px; --sy-measure-wide: 980px;\n  --sy-toc-w: 220px; --sy-gutter: var(--sy-sp-12);\n  --sy-header-h: 60px; --sy-header-h-sm: 52px;\n}\n\n/* 6. 动效 */\n:root {\n  --sy-dur-fast: 120ms; --sy-dur-base: 200ms; --sy-dur-slow: 320ms;\n  --sy-ease: cubic-bezier(.2, .6, .3, 1);\n}\n\n/* 7. 基础样式 */\n*, *::before, *::after { box-sizing: border-box; }\nhtml {\n  -webkit-text-size-adjust: 100%; text-size-adjust: 100%; scroll-behavior: smooth;\n  scroll-padding-top: calc(var(--sy-header-h) + var(--sy-sp-6));\n}\nbody {\n  margin: 0; background: var(--sy-paper); color: var(--sy-ink);\n  font-family: var(--sy-font-body); font-size: var(--sy-fs-md);\n  line-height: var(--sy-lh-body); letter-spacing: var(--sy-track-body);\n  -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale;\n  text-rendering: optimizeLegibility;\n  font-variant-numeric: oldstyle-nums proportional-nums; overflow-wrap: break-word;\n}\n::selection { background: var(--sy-selection-bg); color: var(--sy-selection-ink); }\n:focus-visible { outline: 2px solid var(--sy-accent); outline-offset: 3px; border-radius: var(--sy-r-xs); }\n.sy-code__body[tabindex], .sy-table-wrap[tabindex], .sy-math[tabindex] { scrollbar-width: thin; }\n.sy-skip {\n  position: absolute; left: -9999px; top: 0; z-index: var(--sy-z-tooltip);\n  padding: var(--sy-sp-2) var(--sy-sp-4); background: var(--sy-surface);\n  color: var(--sy-ink); border: 1px solid var(--sy-border-control); border-radius: var(--sy-r-sm);\n}\n.sy-skip:focus { left: var(--sy-sp-4); top: var(--sy-sp-2); }\n\n/* 8. 排版 —— 杂志式核心 */\n.sy-doc { margin: 0; }\n.sy-doc > * + * { margin-top: var(--sy-para-gap); }\n\n/* 刊头：粗底边 + 大标题 + 宽字距元信息 */\n.sy-doc-head { border-bottom: 3px solid var(--sy-ink); padding-bottom: var(--sy-sp-8); margin-bottom: var(--sy-sp-12); }\n.sy-doc-head h1, .sy-doc h1 {\n  font-family: var(--sy-font-display); font-weight: var(--sy-w-bold);\n  color: var(--sy-ink); margin: 0; overflow-wrap: break-word;\n}\n.sy-doc-head h1 {\n  /* v1.4：正文字号收敛到 28px，避免杂志式大标题过于抢眼 */\n  font-size: 1.75rem; line-height: 1.32; letter-spacing: var(--sy-track-display);\n}\n.sy-doc-head__meta {\n  display: flex; flex-wrap: wrap; align-items: center; gap: var(--sy-sp-2) var(--sy-sp-3);\n  margin-top: var(--sy-sp-5); font-size: var(--sy-fs-2xs);\n  letter-spacing: var(--sy-track-label); text-transform: uppercase; color: var(--sy-ink-muted);\n}\n\n.sy-doc h1, .sy-doc h2, .sy-doc h3, .sy-doc h4, .sy-doc h5, .sy-doc h6 {\n  font-family: var(--sy-font-display); font-weight: var(--sy-w-bold);\n  color: var(--sy-ink); line-height: var(--sy-lh-heading);\n  letter-spacing: var(--sy-track-heading); margin: 0;\n  scroll-margin-top: calc(var(--sy-header-h) + var(--sy-sp-6));\n}\n.sy-doc h1 { font-size: 2rem; line-height: var(--sy-lh-tight); letter-spacing: var(--sy-track-display); }\n.sy-doc h2 { font-size: var(--sy-fs-3xl); line-height: var(--sy-lh-tight); }\n.sy-doc h3 { font-size: var(--sy-fs-2xl); }\n.sy-doc h4 { font-size: var(--sy-fs-xl); }\n.sy-doc h5 { font-size: var(--sy-fs-lg); }\n.sy-doc h6 { font-size: var(--sy-fs-md); color: var(--sy-ink-muted); }\n\n/* h2 上方编辑式粗短线，强化分栏感 */\n.sy-doc h2 { margin-top: var(--sy-sp-16); padding-top: var(--sy-sp-6); border-top: 2px solid var(--sy-ink); }\n.sy-doc h2 + * { margin-top: var(--sy-sp-4); }\n.sy-doc h3 { margin-top: var(--sy-sp-10); }\n.sy-doc h4 { margin-top: var(--sy-sp-8); }\n.sy-doc > h1:first-child { margin-top: 0; }\n.sy-doc p { margin: 0; }\n.sy-doc blockquote {\n  margin: var(--sy-block-gap) 0;\n  padding: var(--sy-sp-3) var(--sy-sp-5);\n  border-left: 3px solid var(--sy-ink);\n  background: var(--sy-sunken);\n  color: var(--sy-ink-muted);\n}\n.sy-doc blockquote p { margin: 0; }\n.sy-doc blockquote p + p { margin-top: var(--sy-sp-2); }\n\n/* 首字下沉：杂志式标志手法 */\n.sy-doc > p:first-child::first-letter {\n  float: left; font-family: var(--sy-font-display); font-size: 3.4em;\n  line-height: .82; font-weight: var(--sy-w-bold); color: var(--sy-ink);\n  padding: .08em .10em 0 0;\n}\n\n.sy-doc a {\n  color: var(--sy-accent); text-decoration: underline; text-decoration-thickness: 1px;\n  text-underline-offset: 3px;\n  text-decoration-color: color-mix(in srgb, var(--sy-accent) 40%, transparent);\n  transition: color var(--sy-dur-fast) var(--sy-ease), text-decoration-color var(--sy-dur-fast) var(--sy-ease);\n}\n.sy-doc a:hover { color: var(--sy-accent-hover); text-decoration-color: currentColor; }\n.sy-doc a[rel~=\"external\"]::after {\n  content: \"\\2197\"; display: inline-block; margin-left: 2px; font-size: .85em; vertical-align: 1px; opacity: .6;\n}\n.sy-doc ul, .sy-doc ol { margin: 0; padding-left: 1.7em; }\n.sy-doc li { margin: var(--sy-sp-1) 0; }\n.sy-doc li > ul, .sy-doc li > ol { margin-top: var(--sy-sp-1); }\n.sy-doc ul { list-style: disc; }\n.sy-doc ul ul { list-style: circle; }\n.sy-doc ol { list-style: decimal; }\n.sy-doc ul li::marker, .sy-doc ol li::marker { color: var(--sy-ink-subtle); }\n.sy-doc ol li::marker { font-variant-numeric: tabular-nums; }\n.sy-doc hr { border: 0; border-top: 1px solid var(--sy-border); margin: var(--sy-sp-12) 0; }\n.sy-doc strong { font-weight: var(--sy-w-bold); }\n.sy-doc em { font-style: normal; color: var(--sy-ink-muted); } /* 中文不用斜体 */\n.sy-doc mark { background: var(--sy-accent-soft); color: var(--sy-ink); padding: .08em .24em; border-radius: var(--sy-r-xs); }\n.sy-doc img { max-width: 100%; height: auto; display: block; border-radius: var(--sy-r-sm); background: var(--sy-sunken); }\n.sy-doc figure { margin: var(--sy-block-gap) 0; }\n.sy-doc figcaption {\n  margin-top: var(--sy-sp-2); font-size: var(--sy-fs-2xs); line-height: var(--sy-lh-caption);\n  color: var(--sy-ink-subtle); text-align: left; padding-left: var(--sy-sp-3); border-left: 2px solid var(--sy-accent);\n}\n.sy-doc :not(pre) > code {\n  font-family: var(--sy-font-mono); font-size: .87em; padding: .12em .34em;\n  border-radius: var(--sy-r-xs); background: var(--sy-sunken); border: 1px solid var(--sy-border); color: var(--sy-ink);\n}\n\n/* 9.1 引用块：粗竖线 + 大引号 */\n.sy-quote {\n  position: relative; margin: var(--sy-block-gap) 0;\n  padding: var(--sy-sp-2) 0 var(--sy-sp-2) var(--sy-sp-6);\n  border-left: 4px solid var(--sy-ink); color: var(--sy-ink-muted);\n}\n.sy-quote::before {\n  content: \"\\201C\"; position: absolute; left: var(--sy-sp-3); top: -6px;\n  font-family: var(--sy-font-display); font-size: 2.4em; line-height: 1; color: var(--sy-border-strong);\n}\n.sy-quote > *:first-child { margin-top: 0; }\n.sy-quote > *:last-child  { margin-bottom: 0; }\n.sy-quote cite, .sy-quote .sy-quote__src {\n  display: block; margin-top: var(--sy-sp-2); font-size: var(--sy-fs-2xs);\n  font-style: normal; letter-spacing: var(--sy-track-label); color: var(--sy-ink-subtle);\n}\n\n/* 9.2 提示框 Callout */\n.sy-callout {\n  --_ink: var(--sy-ink); --_bg: var(--sy-sunken); --_bd: var(--sy-border);\n  display: flex; gap: var(--sy-sp-3); margin: var(--sy-block-gap) 0;\n  padding: var(--sy-sp-4) var(--sy-sp-5);\n  border: 1px solid var(--_bd); border-left-width: 4px; border-radius: var(--sy-r-md);\n  background: var(--_bg); color: var(--sy-ink); font-size: var(--sy-fs-sm); line-height: 1.72;\n}\n.sy-callout__icon { flex: 0 0 auto; width: 18px; height: 18px; margin-top: 3px; color: var(--_ink); }\n.sy-callout__img  { flex: 0 0 auto; max-width: 40px; height: auto; }\n.sy-callout__body, .sy-callout__content { min-width: 0; flex: 1 1 auto; }\n.sy-callout__body > *, .sy-callout__content > * { margin: 0; }\n.sy-callout__body > * + *, .sy-callout__content > * + * { margin-top: var(--sy-sp-2); }\n.sy-callout__title {\n  font-weight: var(--sy-w-bold); color: var(--_ink);\n  letter-spacing: var(--sy-track-label); margin-bottom: var(--sy-sp-1) !important;\n}\n.sy-callout--note    { --_ink: var(--sy-note-ink);    --_bg: var(--sy-note-bg);    --_bd: var(--sy-note-border); }\n.sy-callout--info    { --_ink: var(--sy-info-ink);    --_bg: var(--sy-info-bg);    --_bd: var(--sy-info-border); }\n.sy-callout--tip     { --_ink: var(--sy-tip-ink);     --_bg: var(--sy-tip-bg);     --_bd: var(--sy-tip-border); }\n.sy-callout--success { --_ink: var(--sy-success-ink); --_bg: var(--sy-success-bg); --_bd: var(--sy-success-border); }\n.sy-callout--warning { --_ink: var(--sy-warning-ink); --_bg: var(--sy-warning-bg); --_bd: var(--sy-warning-border); }\n.sy-callout--error   { --_ink: var(--sy-error-ink);   --_bg: var(--sy-error-bg);   --_bd: var(--sy-error-border); }\n\n/* 9.3 代码块 */\n.sy-code {\n  margin: var(--sy-block-gap) 0; border: 1px solid var(--sy-border);\n  border-radius: var(--sy-r-md); background: var(--sy-sunken); overflow: hidden;\n}\n.sy-code__head {\n  display: flex; align-items: center; justify-content: space-between; gap: var(--sy-sp-3);\n  padding: var(--sy-sp-2) var(--sy-sp-2) var(--sy-sp-2) var(--sy-sp-4);\n  border-bottom: 1px solid var(--sy-border);\n  background: color-mix(in srgb, var(--sy-sunken) 65%, var(--sy-paper));\n}\n.sy-code__lang {\n  font-family: var(--sy-font-mono); font-size: var(--sy-fs-3xs);\n  letter-spacing: var(--sy-track-label); text-transform: uppercase; color: var(--sy-ink-subtle);\n}\n.sy-code__tools { display: flex; gap: var(--sy-sp-1); }\n.sy-code__btn {\n  display: inline-flex; align-items: center; justify-content: center;\n  min-width: 28px; min-height: 28px; padding: 0 var(--sy-sp-2);\n  font: inherit; font-size: var(--sy-fs-3xs); color: var(--sy-ink-subtle);\n  background: transparent; border: 1px solid transparent; border-radius: var(--sy-r-xs); cursor: pointer;\n  transition: background var(--sy-dur-fast) var(--sy-ease), color var(--sy-dur-fast) var(--sy-ease);\n}\n.sy-code__btn:hover { background: var(--sy-accent-soft); color: var(--sy-accent); }\n.sy-code__btn[data-state=\"done\"] { color: var(--sy-success-ink); }\n.sy-code__btn svg { width: 13px; height: 13px; }\n.sy-code__body {\n  margin: 0; padding: var(--sy-sp-4); overflow-x: auto; overscroll-behavior-x: contain;\n  font-family: var(--sy-font-mono); font-size: var(--sy-fs-xs);\n  line-height: var(--sy-lh-code); tab-size: 2; color: var(--sy-ink);\n}\n.sy-code__body code { font: inherit; background: none; border: 0; padding: 0; }\n.sy-code--wrap .sy-code__body { white-space: pre-wrap; overflow-wrap: anywhere; }\n.sy-code--numbered .sy-code__body code { counter-reset: sy-ln; }\n.sy-code--numbered .sy-code__body .sy-code__line { display: block; counter-increment: sy-ln; }\n.sy-code--numbered .sy-code__body .sy-code__line::before {\n  content: counter(sy-ln); display: inline-block; width: 2.2em; margin-right: 1em;\n  text-align: right; color: var(--sy-ink-subtle); opacity: .6; user-select: none;\n}\n.hljs-comment, .hljs-quote { color: var(--sy-code-comment); font-style: normal; }\n.hljs-keyword, .hljs-selector-tag, .hljs-literal { color: var(--sy-code-keyword); }\n.hljs-string, .hljs-regexp, .hljs-addition { color: var(--sy-code-string); }\n.hljs-number, .hljs-symbol { color: var(--sy-code-number); }\n.hljs-title, .hljs-title.function_, .hljs-section { color: var(--sy-code-func); }\n.hljs-tag, .hljs-name { color: var(--sy-code-tag); }\n.hljs-attr, .hljs-attribute { color: var(--sy-code-attr); }\n.hljs-punctuation, .hljs-operator { color: var(--sy-code-punct); }\n.hljs-variable, .hljs-params { color: var(--sy-code-variable); }\n.hljs-deletion { color: var(--sy-code-deleted); }\n\n/* 9.4 表格 */\n.sy-table-wrap {\n  margin: var(--sy-block-gap) 0; overflow-x: auto; overscroll-behavior-x: contain;\n  border: 1px solid var(--sy-border); border-radius: var(--sy-r-md); background: var(--sy-surface);\n}\n.sy-doc table, .sy-table-wrap table { width: 100%; border-collapse: collapse; font-size: var(--sy-fs-xs); line-height: 1.6; }\n.sy-doc th, .sy-doc td, .sy-table-wrap th, .sy-table-wrap td {\n  padding: var(--sy-sp-2) var(--sy-sp-3); text-align: left;\n  border-bottom: 1px solid var(--sy-border); vertical-align: top;\n}\n.sy-doc thead th, .sy-table-wrap thead th {\n  background: var(--sy-sunken); font-weight: var(--sy-w-bold); font-size: var(--sy-fs-3xs);\n  letter-spacing: var(--sy-track-label); text-transform: uppercase;\n  color: var(--sy-ink-muted); white-space: nowrap; border-bottom: 2px solid var(--sy-ink);\n}\n.sy-doc tbody tr:nth-child(even), .sy-table-wrap tbody tr:nth-child(even) { background: var(--sy-stripe); }\n.sy-doc tbody tr:hover, .sy-table-wrap tbody tr:hover { background: var(--sy-stripe-strong); }\n.sy-doc tbody tr:last-child td, .sy-table-wrap tbody tr:last-child td { border-bottom: 0; }\n.sy-doc td[data-numeric=\"true\"], .sy-doc th[data-numeric=\"true\"],\n.sy-table-wrap td[data-numeric=\"true\"], .sy-table-wrap th[data-numeric=\"true\"] {\n  text-align: right; font-variant-numeric: tabular-nums;\n}\n\n/* 9.5 图片 / 兜底 */\n.sy-figure { margin: var(--sy-block-gap) 0; }\n.sy-figure img {\n  width: 100%; border: 1px solid var(--sy-border); border-radius: var(--sy-r-sm);\n  background: var(--sy-sunken); box-shadow: var(--sy-shadow-1);\n}\n.sy-figure--plain img { border: 0; box-shadow: none; }\n.sy-figure__cap {\n  margin-top: var(--sy-sp-2); font-size: var(--sy-fs-2xs); line-height: var(--sy-lh-caption);\n  color: var(--sy-ink-subtle); text-align: left; padding-left: var(--sy-sp-3); border-left: 2px solid var(--sy-accent);\n}\n.sy-img-fallback {\n  display: flex; flex-direction: column; align-items: center; justify-content: center;\n  gap: var(--sy-sp-2); min-height: 140px; padding: var(--sy-sp-6);\n  border: 1px dashed var(--sy-border-control); border-radius: var(--sy-r-md);\n  background: var(--sy-sunken); color: var(--sy-ink-subtle); font-size: var(--sy-fs-xs); text-align: center;\n}\n.sy-img-fallback svg { width: 28px; height: 28px; opacity: .55; }\n.sy-img-fallback__name { color: var(--sy-ink-muted); word-break: break-all; }\n\n/* 9.6 公式 */\n.sy-math {\n  margin: var(--sy-block-gap) 0; padding: var(--sy-sp-5) var(--sy-sp-4);\n  overflow-x: auto; overscroll-behavior-x: contain; text-align: center;\n  background: var(--sy-sunken); border: 1px solid var(--sy-border);\n  border-left: 4px solid var(--sy-accent); border-radius: var(--sy-r-md); font-size: var(--sy-fs-md);\n}\n.sy-math--inline { display: inline-block; margin: 0; padding: 0 .35em; border: 0; background: none; text-align: left; }\n.sy-math .katex-display { margin: 0; }\n.sy-math .katex { font-size: 1.05em; }\n\n/* 9.7 徽章 */\n.sy-badge {\n  display: inline-flex; align-items: center; gap: 4px; height: 22px;\n  padding: 0 var(--sy-sp-2); font-size: var(--sy-fs-3xs); font-weight: var(--sy-w-bold);\n  line-height: 1; letter-spacing: var(--sy-track-label); text-transform: uppercase;\n  color: var(--sy-accent); background: var(--sy-accent-soft);\n  border: 1px solid var(--sy-accent-border); border-radius: var(--sy-r-full); white-space: nowrap;\n}\n.sy-badge--muted { color: var(--sy-ink-muted); background: var(--sy-sunken); border-color: var(--sy-border); }\n\n/* 9.8 内核结构适配后的组件：脚注 / 任务 / 块 */\n.sy-doc__block { margin: 0; }\n.sy-task { display: flex; align-items: flex-start; gap: var(--sy-sp-2); }\n.sy-task__box {\n  flex: 0 0 auto; width: 16px; height: 16px; margin-top: 4px;\n  display: inline-flex; align-items: center; justify-content: center;\n  border: 1px solid var(--sy-border-control); border-radius: var(--sy-r-xs);\n  background: var(--sy-paper); color: transparent; font-size: 11px; line-height: 1;\n}\n.sy-task__box--checked { background: var(--sy-accent); border-color: var(--sy-accent); color: var(--sy-ink-invert); }\n.sy-task__box--checked::after { content: \"\\2713\"; }\n.sy-task:has(.sy-task__box--checked) > *:not(.sy-task__box) { color: var(--sy-ink-subtle); }\n.sy-footnotes {\n  margin-top: var(--sy-sp-16); padding-top: var(--sy-sp-4);\n  border-top: 1px solid var(--sy-border); font-size: var(--sy-fs-xs); color: var(--sy-ink-muted);\n}\n.sy-footnotes__hr { border: 0; border-top: 2px solid var(--sy-ink); margin: 0 0 var(--sy-sp-4); width: 48px; }\n.sy-footnotes__list { margin: 0; padding-left: 1.6em; }\n.sy-footnotes__list li { margin: var(--sy-sp-1) 0; }\n.sy-footnotes__ref {\n  font-size: .72em; vertical-align: super; color: var(--sy-accent); text-decoration: none; padding: 0 1px;\n}\n.sy-footnotes__ref:hover { text-decoration: underline; }\n\n/* 10. 页眉 / 布局 / 目录 / 页脚 */\n.sy-header {\n  position: sticky; top: 0; z-index: var(--sy-z-sticky); height: var(--sy-header-h);\n  display: flex; align-items: center;\n  background: color-mix(in srgb, var(--sy-paper) 88%, transparent);\n  backdrop-filter: saturate(160%) blur(12px); -webkit-backdrop-filter: saturate(160%) blur(12px);\n  border-bottom: 1px solid transparent;\n  transition: border-color var(--sy-dur-base) var(--sy-ease);\n}\n.sy-header[data-scrolled=\"true\"] { border-bottom-color: var(--sy-border); }\n.sy-header__inner {\n  width: 100%; max-width: var(--sy-page-max); margin: 0 auto;\n  padding: 0 var(--sy-gutter); display: flex; align-items: center; gap: var(--sy-sp-4);\n}\n.sy-header__actions { display: flex; align-items: center; gap: var(--sy-sp-1); margin-left: auto; }\n.sy-iconbtn {\n  display: inline-flex; align-items: center; justify-content: center;\n  width: 36px; height: 36px; padding: 0; color: var(--sy-ink-muted);\n  background: transparent; border: 1px solid transparent; border-radius: var(--sy-r-sm); cursor: pointer;\n  transition: background var(--sy-dur-fast) var(--sy-ease), color var(--sy-dur-fast) var(--sy-ease);\n}\n.sy-iconbtn:hover { background: var(--sy-accent-soft); color: var(--sy-accent); }\n.sy-iconbtn svg { width: 17px; height: 17px; }\n\n.sy-layout {\n  max-width: var(--sy-page-max); margin: 0 auto;\n  padding: var(--sy-sp-12) var(--sy-gutter) var(--sy-sp-24);\n  display: grid; grid-template-columns: minmax(0, 1fr) var(--sy-toc-w);\n  gap: var(--sy-sp-16); align-items: start;\n}\n/* DOM 顺序为「正文 → 目录」，必须显式指定列位，避免 Grid 自动填充导致目录抢正文列 */\n.sy-main { grid-column: 1; grid-row: 1; min-width: 0; max-width: var(--sy-measure); }\n.sy-toc  { grid-column: 2; grid-row: 1; }\n.sy-toc {\n  position: sticky; top: calc(var(--sy-header-h) + var(--sy-sp-6)); z-index: var(--sy-z-toc);\n  max-height: calc(100vh - var(--sy-header-h) - var(--sy-sp-12));\n  overflow-y: auto; overscroll-behavior: contain; font-size: var(--sy-fs-xs);\n  scrollbar-width: thin; border-top: 2px solid var(--sy-ink); padding-top: var(--sy-sp-3);\n}\n.sy-toc__title {\n  margin: 0 0 var(--sy-sp-3); font-size: var(--sy-fs-3xs); font-weight: var(--sy-w-bold);\n  letter-spacing: var(--sy-track-label); text-transform: uppercase; color: var(--sy-ink-subtle);\n}\n.sy-toc__list { list-style: none; margin: 0; padding: 0; }\n.sy-toc__list li { margin: 0; }\n.sy-toc__link {\n  display: block; padding: 6px var(--sy-sp-2) 6px var(--sy-sp-3);\n  margin-left: calc(var(--sy-toc-indent, 0) * 12px);\n  color: var(--sy-ink-muted); text-decoration: none;\n  border-left: 2px solid var(--sy-border); line-height: 1.45; overflow-wrap: anywhere;\n  transition: color var(--sy-dur-fast) var(--sy-ease), border-color var(--sy-dur-fast) var(--sy-ease);\n}\n.sy-toc__link:hover { color: var(--sy-ink); }\n.sy-toc__link[aria-current=\"true\"] { color: var(--sy-accent); border-left-color: var(--sy-accent); font-weight: var(--sy-w-bold); }\n.sy-footer {\n  max-width: var(--sy-measure); margin: var(--sy-sp-16) auto 0;\n  padding-top: var(--sy-sp-6); border-top: 2px solid var(--sy-ink);\n  font-size: var(--sy-fs-2xs); line-height: var(--sy-lh-caption); color: var(--sy-ink-subtle);\n}\n.sy-footer__row { display: flex; flex-wrap: wrap; gap: var(--sy-sp-2) var(--sy-sp-4); }\n.sy-footer__meta { display: flex; flex-wrap: wrap; gap: var(--sy-sp-1) var(--sy-sp-3); }\n.sy-footer__sep { opacity: .5; }\n.sy-toc-toggle { display: none; }\n\n/* 11. 密码遮罩 .sy-gate —— 4 位数字 */\n.sy-gate {\n  position: fixed; inset: 0; z-index: var(--sy-z-modal);\n  display: flex; align-items: center; justify-content: center;\n  padding: var(--sy-sp-6); background: var(--sy-paper);\n}\n.sy-gate[hidden] { display: none; }\n.sy-gate__card {\n  width: min(440px, 100%); padding: var(--sy-sp-10) var(--sy-sp-8);\n  background: var(--sy-surface); border: 1px solid var(--sy-border-control);\n  border-top: 4px solid var(--sy-ink); box-shadow: var(--sy-shadow-3);\n}\n.sy-gate__kicker {\n  margin: 0 0 var(--sy-sp-3); font-size: var(--sy-fs-3xs); font-weight: var(--sy-w-bold);\n  letter-spacing: var(--sy-track-label); text-transform: uppercase; color: var(--sy-accent);\n}\n.sy-gate__title {\n  margin: 0 0 var(--sy-sp-3); font-family: var(--sy-font-display);\n  font-size: var(--sy-fs-3xl); line-height: var(--sy-lh-tight);\n  letter-spacing: var(--sy-track-display); color: var(--sy-ink);\n}\n.sy-gate__desc { margin: 0 0 var(--sy-sp-8); font-size: var(--sy-fs-sm); line-height: 1.7; color: var(--sy-ink-muted); }\n.sy-gate__fields { display: flex; gap: var(--sy-sp-2); margin: 0 0 var(--sy-sp-4); }\n.sy-gate__input {\n  flex: 1 1 0; min-width: 0; width: 100%; height: 60px; text-align: center;\n  font-family: var(--sy-font-mono); font-size: 26px; font-weight: var(--sy-w-bold);\n  color: var(--sy-ink); background: var(--sy-paper);\n  border: 1px solid var(--sy-border-control); border-bottom: 2px solid var(--sy-ink);\n  border-radius: var(--sy-r-sm); -moz-appearance: textfield;\n}\n.sy-gate__input::-webkit-inner-spin-button,\n.sy-gate__input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }\n.sy-gate__input:focus-visible { outline: 2px solid var(--sy-accent); outline-offset: 2px; }\n.sy-gate__error {\n  display: none; margin: 0 0 var(--sy-sp-4); font-size: var(--sy-fs-xs);\n  color: var(--sy-error-ink); min-height: 1.2em;\n}\n.sy-gate__error[data-show=\"true\"] { display: block; }\n.sy-gate__submit {\n  display: block; width: 100%; min-height: 44px; padding: var(--sy-sp-3) var(--sy-sp-6);\n  font: inherit; font-size: var(--sy-fs-sm); font-weight: var(--sy-w-bold);\n  letter-spacing: var(--sy-track-label); color: var(--sy-ink-invert);\n  background: var(--sy-accent); border: 1px solid var(--sy-accent);\n  border-radius: var(--sy-r-sm); cursor: pointer;\n  transition: background var(--sy-dur-fast) var(--sy-ease);\n}\n.sy-gate__submit:hover { background: var(--sy-accent-hover); }\n.sy-gate__notice {\n  margin: var(--sy-sp-5) 0 0; padding-top: var(--sy-sp-4);\n  border-top: 1px solid var(--sy-border); font-size: var(--sy-fs-2xs);\n  line-height: 1.6; color: var(--sy-ink-subtle);\n}\n\n/* 12. 链接失效页 .sy-expired */\n.sy-expired {\n  min-height: 70vh; display: flex; align-items: center; justify-content: center;\n  padding: var(--sy-sp-16) var(--sy-gutter); text-align: center;\n}\n.sy-expired__inner { max-width: 560px; }\n.sy-expired__code {\n  margin: 0 0 var(--sy-sp-4); font-family: var(--sy-font-mono);\n  font-size: var(--sy-fs-5xl); font-weight: var(--sy-w-bold);\n  line-height: 1; letter-spacing: var(--sy-track-display); color: var(--sy-accent);\n}\n.sy-expired__title {\n  margin: 0 0 var(--sy-sp-4); padding-top: var(--sy-sp-5);\n  border-top: 2px solid var(--sy-ink); font-family: var(--sy-font-display);\n  font-size: var(--sy-fs-3xl); line-height: var(--sy-lh-tight); color: var(--sy-ink);\n}\n.sy-expired__desc { margin: 0 0 var(--sy-sp-6); font-size: var(--sy-fs-sm); line-height: 1.75; color: var(--sy-ink-muted); }\n.sy-expired__contact {\n  margin: 0; padding: var(--sy-sp-4); background: var(--sy-sunken);\n  border-left: 4px solid var(--sy-accent); font-size: var(--sy-fs-xs);\n  line-height: 1.7; color: var(--sy-ink-muted); text-align: left; overflow-wrap: anywhere;\n}\n.sy-expired__notice { margin: var(--sy-sp-6) 0 0; font-size: var(--sy-fs-2xs); color: var(--sy-ink-subtle); line-height: 1.6; }\n\n/* 13. 响应式 · 六断点 */\n@media (min-width: 1440px) {\n  :root { --sy-gutter: var(--sy-sp-16); }\n  .sy-doc-head h1 { font-size: 1.75rem; }\n}\n@media (max-width: 1439px) {\n  :root { --sy-toc-w: 200px; --sy-gutter: var(--sy-sp-8); }\n}\n@media (max-width: 1023px) {\n  :root { --sy-gutter: var(--sy-sp-6); --sy-header-h: var(--sy-header-h-sm); }\n  body { font-size: var(--sy-fs-sm); }\n  .sy-layout { grid-template-columns: minmax(0, 1fr); gap: var(--sy-sp-6); padding-top: var(--sy-sp-8); }\n  .sy-main { grid-column: 1; grid-row: 1; max-width: none; }\n  .sy-toc {\n    grid-column: 1; grid-row: 1; position: fixed; inset: 0 auto 0 0;\n    z-index: var(--sy-z-drawer); width: min(320px, 84vw); max-height: none;\n    padding: var(--sy-sp-6); background: var(--sy-surface);\n    border-right: 1px solid var(--sy-border); box-shadow: var(--sy-shadow-3);\n    transform: translateX(-100%);\n    transition: transform var(--sy-dur-base) var(--sy-ease); overflow-y: auto;\n  }\n  .sy-toc[data-open=\"true\"] { transform: translateX(0); }\n  .sy-toc-toggle {\n    display: inline-flex; align-items: center; gap: var(--sy-sp-2); min-height: 36px;\n    padding: 0 var(--sy-sp-3); font: inherit; font-size: var(--sy-fs-xs);\n    color: var(--sy-ink-muted); background: var(--sy-surface);\n    border: 1px solid var(--sy-border-control); border-radius: var(--sy-r-sm); cursor: pointer;\n  }\n  .sy-scrim {\n    position: fixed; inset: 0; z-index: calc(var(--sy-z-drawer) - 1);\n    background: var(--sy-overlay); opacity: 0; pointer-events: none;\n    transition: opacity var(--sy-dur-base) var(--sy-ease);\n  }\n  .sy-scrim[data-open=\"true\"] { opacity: 1; pointer-events: auto; }\n  .sy-doc-head h1 { font-size: 1.5rem; }\n  .sy-doc h1 { font-size: 1.75rem; }\n  .sy-doc h2 { font-size: var(--sy-fs-2xl); margin-top: var(--sy-sp-12); }\n  .sy-doc h3 { font-size: var(--sy-fs-xl); }\n  .sy-code__body { padding: var(--sy-sp-3); }\n}\n@media (max-width: 767px) {\n  :root { --sy-gutter: var(--sy-sp-5); }\n  body { line-height: 1.72; }\n  .sy-layout { padding-bottom: var(--sy-sp-16); }\n  .sy-doc-head h1, .sy-doc h1 { font-size: 1.5rem; letter-spacing: var(--sy-track-heading); }\n  .sy-doc h2 { font-size: var(--sy-fs-xl); margin-top: var(--sy-sp-8); }\n  .sy-doc h3 { font-size: var(--sy-fs-lg); margin-top: var(--sy-sp-6); }\n  .sy-doc > p:first-child::first-letter { font-size: 2.8em; }\n  .sy-doc figure, .sy-doc .sy-code, .sy-doc .sy-table-wrap, .sy-doc .sy-math {\n    margin-left: calc(var(--sy-gutter) * -1); margin-right: calc(var(--sy-gutter) * -1);\n  }\n  .sy-doc .sy-code, .sy-doc .sy-math { border-radius: 0; border-left: 0; border-right: 0; }\n  .sy-code__body { font-size: var(--sy-fs-3xs); }\n  .sy-callout { padding: var(--sy-sp-3); }\n  .sy-footer { margin-top: var(--sy-sp-12); }\n  .sy-gate__card { padding: var(--sy-sp-8) var(--sy-sp-6); }\n  .sy-gate__title { font-size: var(--sy-fs-2xl); }\n  .sy-expired__code { font-size: var(--sy-fs-4xl); }\n  .sy-expired__title { font-size: var(--sy-fs-2xl); }\n}\n@media (max-width: 479px) {\n  :root { --sy-gutter: var(--sy-sp-4); }\n  .sy-gate__input { height: 52px; font-size: 22px; }\n}\n@media (pointer: coarse) {\n  .sy-code__btn { min-width: 44px; min-height: 44px; }\n  .sy-iconbtn { width: 44px; height: 44px; }\n  .sy-toc-toggle { min-height: 44px; }\n  .sy-footnotes__ref { padding: 8px 4px; margin: -8px -4px; }\n}\n\n/* 14. 打印 / 另存 PDF */\n@media print {\n  @page { margin: 18mm 16mm; }\n  :root, :root[data-theme=\"dark\"] {\n    color-scheme: light;\n    --sy-paper: #FFFFFF; --sy-surface: #FFFFFF; --sy-sunken: #F6F6F4;\n    --sy-ink: #111111; --sy-ink-muted: #44443F; --sy-ink-subtle: #5F5F59;\n    --sy-border: #D8D7D2; --sy-border-control: #8A8A85; --sy-accent: #1B4DB1;\n    --sy-accent-soft: #EAF0FC;\n    --sy-code-comment: #6B6B66; --sy-code-keyword: #9B2C7A; --sy-code-string: #1E6E3C;\n    --sy-code-number: #135E9E; --sy-code-func: #8A5200; --sy-code-tag: #0E6636;\n    --sy-code-attr: #135E9E; --sy-code-punct: #4A4A45; --sy-code-variable: #111111;\n  }\n  html, body { background: #fff !important; color: #111; }\n  body { font-size: 10.5pt; line-height: 1.7; }\n  .sy-header, .sy-toc, .sy-toc-toggle, .sy-scrim, .sy-code__tools,\n  .sy-header__actions, .sy-skip, .sy-no-print, .sy-gate, .sy-expired { display: none !important; }\n  .sy-layout { display: block; max-width: none; padding: 0; }\n  .sy-main, .sy-footer { max-width: none; margin: 0; }\n  .sy-code, .sy-figure, .sy-table-wrap, .sy-callout, .sy-math, .sy-footnotes {\n    break-inside: avoid; page-break-inside: avoid;\n  }\n  .sy-code--long { break-inside: auto; page-break-inside: auto; }\n  .sy-code--long .sy-code__body { overflow: visible; white-space: pre-wrap; }\n  .sy-doc h1, .sy-doc h2, .sy-doc h3, .sy-doc h4 { break-after: avoid; page-break-after: avoid; }\n  .sy-doc img { max-width: 100% !important; break-inside: avoid; }\n  .sy-doc thead { display: table-header-group; }\n  .sy-doc tr { break-inside: avoid; }\n  .sy-doc hr { margin: 12pt 0; }\n  .sy-print-url a[href^=\"http\"]::after { content: \" (\" attr(href) \")\"; font-size: 9pt; color: #5F5F59; }\n}\n\n/* 15. 动效克制 + reduced-motion */\n.sy-lazy { opacity: 0; transition: opacity var(--sy-dur-base) var(--sy-ease); }\n.sy-lazy[data-loaded=\"true\"] { opacity: 1; }\n@media (prefers-reduced-motion: reduce) {\n  html { scroll-behavior: auto; }\n  *, *::before, *::after {\n    animation-duration: .01ms !important; animation-iteration-count: 1 !important;\n    transition-duration: .01ms !important;\n  }\n}\n";
@@ -28,6 +31,8 @@ const PAGE_SKELETON = "<!DOCTYPE html>\n<html lang=\"zh-CN\" data-theme=\"auto\"
 const DEFAULT_SETTINGS = {
   domain: "http://127.0.0.1:6806",
   pathPrefix: "public",
+  // local | vps | qiniu
+  storageMode: "local",
   slugStyle: "auto",
   slugPrefix: "",
   slugHash: "on",
@@ -55,7 +60,12 @@ const DEFAULT_SETTINGS = {
   // v1.4 远程直传：把页面直接写到 VPS 上的思源（不再等 S3 同步）
   remotePublish: false,
   remoteBase: "",
-  remoteToken: ""
+  remoteToken: "",
+  // 七牛 Kodo（静态页直传）
+  qiniuBucket: "",
+  qiniuAccessKey: "",
+  qiniuSecretKey: "",
+  qiniuRegion: "z1"
 };
 
 const CLASS_REMAP = {
@@ -313,8 +323,14 @@ function remoteBaseOf(settings) {
   return /^https?:\/\//i.test(base) ? base : "";
 }
 
+function storageModeOf(settings) {
+  const mode = settings && settings.storageMode;
+  if (mode === "vps" || mode === "qiniu" || mode === "local") return mode;
+  return settings && settings.remotePublish ? "vps" : "local";
+}
+
 function remoteEnabled(settings) {
-  return !!(settings && settings.remotePublish && remoteBaseOf(settings) && settings.remoteToken);
+  return !!(storageModeOf(settings) === "vps" && remoteBaseOf(settings) && settings.remoteToken);
 }
 
 function remoteAuthHeaders(settings) {
@@ -415,6 +431,205 @@ async function remoteProbe(settings) {
   const json = await remotePost(settings, "/api/notebook/lsNotebooks", {});
   const notebooks = (json && json.data && json.data.notebooks) || [];
   return Array.isArray(notebooks) ? notebooks.length : 0;
+}
+
+const QINIU_UPLOAD_HOSTS = {
+  z0: "https://upload.qiniup.com",
+  z1: "https://up-z1.qiniup.com",
+  z2: "https://up-z2.qiniup.com",
+  na0: "https://up-na0.qiniup.com",
+  as0: "https://up-as0.qiniup.com"
+};
+
+function qiniuUploadHost(settings) {
+  const region = String((settings && settings.qiniuRegion) || "z1");
+  return QINIU_UPLOAD_HOSTS[region] || QINIU_UPLOAD_HOSTS.z1;
+}
+
+function qiniuConfigured(settings) {
+  return !!(settings && settings.qiniuBucket && settings.qiniuAccessKey && settings.qiniuSecretKey);
+}
+
+function qiniuEnabled(settings) {
+  return !!(storageModeOf(settings) === "qiniu" && qiniuConfigured(settings));
+}
+
+function qiniuKeyOf(settings, path) {
+  const prefix = String((settings && settings.pathPrefix) || "public").replace(/^\/+|\/+$/g, "") || "public";
+  let p = String(path || "").replace(/^\/+/, "");
+  const marker = "data/public/";
+  const idx = p.indexOf(marker);
+  if (idx >= 0) p = p.slice(idx + marker.length);
+  if (!p) return prefix;
+  return prefix + "/" + p.replace(/^\/+/, "");
+}
+
+function urlSafeBase64(value, keepPadding) {
+  let s = String(value || "").replace(/\+/g, "-").replace(/\//g, "_");
+  if (!keepPadding) s = s.replace(/=+$/, "");
+  return s;
+}
+
+function textToBase64Url(text, keepPadding) {
+  return urlSafeBase64(bytesToBase64(new TextEncoder().encode(String(text))), keepPadding);
+}
+
+async function hmacSha1Base64(key, text) {
+  const keyBytes = new TextEncoder().encode(String(key));
+  const data = new TextEncoder().encode(String(text));
+  if (nodeCrypto) {
+    return nodeCrypto.createHmac("sha1", keyBytes).update(data).digest("base64");
+  }
+  if (typeof crypto !== "undefined" && crypto.subtle) {
+    const cryptoKey = await crypto.subtle.importKey("raw", keyBytes, { name: "HMAC", hash: "SHA-1" }, false, ["sign"]);
+    const signature = await crypto.subtle.sign("HMAC", cryptoKey, data);
+    return bytesToBase64(new Uint8Array(signature));
+  }
+  throw new Error("当前环境不支持 HMAC-SHA1");
+}
+
+async function qiniuUploadToken(settings, key) {
+  const policy = JSON.stringify({
+    scope: String(settings.qiniuBucket) + ":" + String(key),
+    deadline: Math.floor(Date.now() / 1000) + 3600
+  });
+  const encodedPolicy = textToBase64Url(policy, true);
+  const sign = urlSafeBase64(await hmacSha1Base64(settings.qiniuSecretKey, encodedPolicy), true);
+  return String(settings.qiniuAccessKey) + ":" + sign + ":" + encodedPolicy;
+}
+
+async function qiniuUploadBytes(settings, key, content) {
+  if (!qiniuConfigured(settings)) throw new Error(t("settings.qiniuNeedConfig"));
+  const token = await qiniuUploadToken(settings, key);
+  let bytes;
+  if (content instanceof Uint8Array) bytes = content;
+  else if (content instanceof ArrayBuffer) bytes = new Uint8Array(content);
+  else bytes = new TextEncoder().encode(String(content === null || typeof content === "undefined" ? "" : content));
+  const name = baseName(key);
+  const form = new FormData();
+  form.append("token", token);
+  form.append("key", key);
+  form.append("file", new Blob([bytes], { type: mimeOf(name) }), name);
+  const response = await fetch(qiniuUploadHost(settings) + "/", {
+    method: "POST",
+    body: form,
+    credentials: "omit",
+    cache: "no-store"
+  });
+  let json = null;
+  try { json = await response.json(); } catch (error) { /* 非 JSON 响应 */ }
+  if (!response.ok || (json && json.error)) {
+    throw new Error((json && json.error) || ("HTTP " + response.status));
+  }
+  return json || { ok: true };
+}
+
+function qiniuDateUTC() {
+  const d = new Date();
+  const pad = function (n) { return String(n).padStart(2, "0"); };
+  return String(d.getUTCFullYear()) + pad(d.getUTCMonth() + 1) + pad(d.getUTCDate()) +
+    "T" + pad(d.getUTCHours()) + pad(d.getUTCMinutes()) + pad(d.getUTCSeconds()) + "Z";
+}
+
+async function qiniuManage(settings, method, host, path, allowMissing) {
+  const url = "https://" + host + path;
+  const parsed = new URL(url);
+  const xdate = qiniuDateUTC();
+  const contentType = "application/x-www-form-urlencoded";
+  let signing = method.toUpperCase() + " " + parsed.pathname + parsed.search;
+  signing += "\nHost: " + parsed.host;
+  signing += "\nContent-Type: " + contentType;
+  signing += "\nX-Qiniu-Date: " + xdate;
+  signing += "\n\n";
+  const sign = urlSafeBase64(await hmacSha1Base64(settings.qiniuSecretKey, signing), true);
+  const response = await fetch(url, {
+    method: method,
+    headers: {
+      Authorization: "Qiniu " + settings.qiniuAccessKey + ":" + sign,
+      "X-Qiniu-Date": xdate,
+      "Content-Type": contentType
+    },
+    credentials: "omit",
+    cache: "no-store"
+  });
+  let json = null;
+  const text = await response.text();
+  try { json = JSON.parse(text); } catch (error) { /* 空响应 */ }
+  if (!response.ok) {
+    if (allowMissing && (response.status === 612 || response.status === 404)) return { ok: true, missing: true };
+    throw new Error((json && json.error) || ("HTTP " + response.status));
+  }
+  return json || { ok: true };
+}
+
+async function qiniuListKeys(settings, prefix) {
+  let marker = "";
+  let guard = 0;
+  const keys = [];
+  do {
+    const query = "bucket=" + encodeURIComponent(settings.qiniuBucket) +
+      "&prefix=" + encodeURIComponent(prefix) +
+      "&limit=1000&marker=" + encodeURIComponent(marker);
+    const json = await qiniuManage(settings, "POST", "rsf.qiniuapi.com", "/list?" + query);
+    (json.items || []).forEach(function (item) { if (item && item.key) keys.push(item.key); });
+    marker = json.marker || "";
+    guard++;
+  } while (marker && guard < 1000);
+  return keys;
+}
+
+async function qiniuDeleteKey(settings, key) {
+  const entry = textToBase64Url(String(settings.qiniuBucket) + ":" + key, true);
+  return qiniuManage(settings, "POST", "rs.qiniuapi.com", "/delete/" + entry, true);
+}
+
+async function qiniuDeletePrefix(settings, prefix) {
+  const keys = await qiniuListKeys(settings, prefix);
+  for (const key of keys) await qiniuDeleteKey(settings, key);
+  return keys.length;
+}
+
+async function qiniuMovePrefix(settings, oldPrefix, newPrefix) {
+  const keys = await qiniuListKeys(settings, oldPrefix);
+  for (const key of keys) {
+    const target = newPrefix + key.slice(oldPrefix.length);
+    const src = textToBase64Url(String(settings.qiniuBucket) + ":" + key, true);
+    const dest = textToBase64Url(String(settings.qiniuBucket) + ":" + target, true);
+    await qiniuManage(settings, "POST", "rs.qiniuapi.com", "/move/" + src + "/" + dest + "/force/true");
+  }
+  return keys.length;
+}
+
+async function listLocalFiles(path) {
+  const entries = await listDir(path);
+  let files = [];
+  for (const entry of entries) {
+    const child = path + "/" + entry.name;
+    if (entry.isDir) files = files.concat(await listLocalFiles(child));
+    else files.push(child);
+  }
+  return files;
+}
+
+async function qiniuUploadTree(settings, localRoot) {
+  const files = await listLocalFiles(localRoot);
+  if (!files.length) throw new Error("没有可上传的静态资源");
+  for (const file of files) {
+    const bytes = await getBytes("/api/file/getFile", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path: file })
+    });
+    await qiniuUploadBytes(settings, qiniuKeyOf(settings, file), bytes);
+  }
+  return files.length;
+}
+
+async function qiniuProbe(settings) {
+  const key = qiniuKeyOf(settings, "/data/public/_probe/qiniu-check.txt");
+  await qiniuUploadBytes(settings, key, "ok");
+  const base = String((settings && settings.domain) || "").replace(/\/+$/, "");
+  return { key: key, url: base ? base + "/" + key : key };
 }
 
 function buildStamp() {
@@ -897,7 +1112,7 @@ function fontUrlsFromCss(css) {
 async function ensureSharedAssets(settings) {
   const root = "/data/public/" + settings.staticDir;
   const result = {
-    ready: false, root: root, katex: false, highlight: false,
+    ready: false, generated: false, root: root, katex: false, highlight: false,
     katexCssBytes: null, katexJsBytes: null, mhchemBytes: null, highlightBytes: null, fonts: {}
   };
   try {
@@ -962,6 +1177,7 @@ async function ensureSharedAssets(settings) {
       createdAt: Date.now()
     }, null, 2), false);
     result.ready = true;
+    result.generated = true;
   } catch (error) {
     result.error = error && error.message ? error.message : String(error);
   }
@@ -1802,12 +2018,33 @@ class StaticSharePlugin extends Plugin {
 
     const pageDir = "/data/public/" + slug;
     const remote = remoteEnabled(settings);
+    const qiniu = qiniuEnabled(settings);
     const remoteErrors = [];
+    if (qiniu && this.sharedAssets) {
+      const needAssets = this.sharedAssets.generated ||
+        this.state.qiniuAssetsVersion !== PLUGIN_VERSION ||
+        this.state.qiniuAssetsBucket !== settings.qiniuBucket ||
+        this.state.qiniuAssetsPrefix !== settings.pathPrefix;
+      if (needAssets) {
+        try {
+          await qiniuUploadTree(settings, "/data/public/" + settings.staticDir);
+          this.state.qiniuAssetsVersion = PLUGIN_VERSION;
+          this.state.qiniuAssetsBucket = settings.qiniuBucket;
+          this.state.qiniuAssetsPrefix = settings.pathPrefix;
+        } catch (error) {
+          remoteErrors.push("静态资源: " + ((error && error.message) || error));
+        }
+      }
+    }
     const previous = this.state.pages[slug];
     if (previous && previous.docId === docId) {
       // 覆盖前删除旧 assets，避免已经从正文删掉的图片继续对外可见
       try { await removePath(pageDir + "/assets"); } catch (e) { this.log("旧 assets 清理失败: " + e.message); }
       if (remote) await remoteRemovePath(settings, pageDir + "/assets");
+      else if (qiniu) {
+        try { await qiniuDeletePrefix(settings, qiniuKeyOf(settings, pageDir + "/assets") + "/"); }
+        catch (error) { this.log("七牛旧 assets 清理失败: " + ((error && error.message) || error)); }
+      }
     }
     await putBytes(pageDir, "", true);
     if (remote) {
@@ -1836,6 +2073,9 @@ class StaticSharePlugin extends Plugin {
           await putBytes(pageDir + "/assets/" + name, bytes, false);
           if (remote) {
             try { await remotePutBytes(settings, pageDir + "/assets/" + name, bytes, false); }
+            catch (error) { remoteErrors.push(name + ": " + ((error && error.message) || error)); }
+          } else if (qiniu) {
+            try { await qiniuUploadBytes(settings, qiniuKeyOf(settings, pageDir + "/assets/" + name), bytes); }
             catch (error) { remoteErrors.push(name + ": " + ((error && error.message) || error)); }
           }
         }
@@ -1897,12 +2137,16 @@ class StaticSharePlugin extends Plugin {
       throw new Error(t("error.disk") + " " + (error && error.message ? error.message : ""));
     }
 
-    // 远程直传：先传图片，最后传 index.html，再回读校验，确保外网真的是这一版
+    // 远程直传 / 七牛直传：先传图片，最后传 index.html，再回读校验，确保外网真的是这一版
     let remoteState = null;
-    if (remote) {
+    if (remote || qiniu) {
       try {
         if (remoteErrors.length) throw new Error(remoteErrors[0]);
-        await remotePutBytes(settings, pageDir + "/index.html", html, false);
+        if (remote) {
+          await remotePutBytes(settings, pageDir + "/index.html", html, false);
+        } else {
+          await qiniuUploadBytes(settings, qiniuKeyOf(settings, pageDir + "/index.html"), html);
+        }
         const verify = await remoteVerifyPage(pageUrl, stamp);
         remoteState = verify.ok
           ? { ok: true, status: verify.status, at: Date.now() }
@@ -1910,7 +2154,7 @@ class StaticSharePlugin extends Plugin {
       } catch (error) {
         remoteState = { ok: false, error: (error && error.message) || String(error), at: Date.now() };
       }
-      if (!remoteState.ok) this.log("远程直传失败: " + remoteState.error);
+      if (!remoteState.ok) this.log((qiniu ? "七牛上传失败: " : "远程直传失败: ") + remoteState.error);
     }
 
     this.state.pages[slug] = {
@@ -2177,9 +2421,15 @@ class StaticSharePlugin extends Plugin {
       });
       await putBytes(args.pageDir + "/index.html", html, false);
       let remoteState = null;
-      if (remoteEnabled(settings)) {
+      const updateRemote = remoteEnabled(settings);
+      const updateQiniu = qiniuEnabled(settings);
+      if (updateRemote || updateQiniu) {
         try {
-          await remotePutBytes(settings, args.pageDir + "/index.html", html, false);
+          if (updateRemote) {
+            await remotePutBytes(settings, args.pageDir + "/index.html", html, false);
+          } else {
+            await qiniuUploadBytes(settings, qiniuKeyOf(settings, args.pageDir + "/index.html"), html);
+          }
           const verify = await remoteVerifyPage(args.pageUrl, stamp);
           remoteState = verify.ok
             ? { ok: true, status: verify.status, at: Date.now() }
@@ -2187,7 +2437,7 @@ class StaticSharePlugin extends Plugin {
         } catch (error) {
           remoteState = { ok: false, error: (error && error.message) || String(error), at: Date.now() };
         }
-        if (!remoteState.ok) this.log("远程直传（权限）失败: " + remoteState.error);
+        if (!remoteState.ok) this.log((updateQiniu ? "七牛上传（权限）失败: " : "远程直传（权限）失败: ") + remoteState.error);
       }
       const page = this.state.pages[result.slug];
       if (page) {
@@ -2460,12 +2710,22 @@ class StaticSharePlugin extends Plugin {
       '<p class="ss-help">' + esc(t("settings.linkFormatHint")) + "</p>" +
       '<p class="ss-help">' + esc(fmt(t("settings.linkHint"), formatPageUrl(s, "示例链接"))) + "</p></section>" +
       "<section><h3 class=\"ss-group\">" + esc(t("settings.groupRemote")) + "</h3>" +
-      this.fieldSwitch("remotePublish", "settings.remotePublish") +
+      this.fieldSelect("storageMode", "settings.storageMode", [["local", "settings.opt.local"], ["vps", "settings.opt.vps"], ["qiniu", "settings.opt.qiniu"]], storageModeOf(s)) +
+      '<p class="ss-help">' + esc(t("settings.storageHint")) + "</p>" +
+      "<h4 class=\"ss-subhead\">" + esc(t("settings.vpsSubhead")) + "</h4>" +
       this.fieldText("remoteBase", "settings.remoteBase", s.remoteBase || s.domain || "") +
       this.fieldSecret("remoteToken", "settings.remoteToken", s.remoteToken || "") +
       '<p class="ss-help">' + esc(t("settings.remoteHint")) + "</p>" +
       '<button class="ss-btn" type="button" data-ss-action="testRemote">' + esc(t("settings.remoteTest")) + "</button>" +
-      '<p class="ss-help" data-remote-result hidden></p></section>' +
+      '<p class="ss-help" data-remote-result hidden></p>' +
+      "<h4 class=\"ss-subhead\">" + esc(t("settings.qiniuSubhead")) + "</h4>" +
+      this.fieldText("qiniuBucket", "settings.qiniuBucket", s.qiniuBucket || "") +
+      this.fieldSecret("qiniuAccessKey", "settings.qiniuAccessKey", s.qiniuAccessKey || "") +
+      this.fieldSecret("qiniuSecretKey", "settings.qiniuSecretKey", s.qiniuSecretKey || "") +
+      this.fieldSelect("qiniuRegion", "settings.qiniuRegion", [["z0", "settings.opt.regionZ0"], ["z1", "settings.opt.regionZ1"], ["z2", "settings.opt.regionZ2"], ["na0", "settings.opt.regionNA0"], ["as0", "settings.opt.regionAS0"]], s.qiniuRegion || "z1") +
+      '<p class="ss-help">' + esc(t("settings.qiniuHint")) + "</p>" +
+      '<button class="ss-btn" type="button" data-ss-action="testQiniu">' + esc(t("settings.qiniuTest")) + "</button>" +
+      '<p class="ss-help" data-qiniu-result hidden></p></section>' +
       "<section><h3 class=\"ss-group\">" + esc(t("settings.groupFooter")) + "</h3>" +
       this.fieldText("footerBrand", "settings.footerBrand", s.footerBrand || "") +
       this.fieldText("footerNote", "settings.footerNote", s.footerNote || "") +
@@ -2547,8 +2807,18 @@ class StaticSharePlugin extends Plugin {
           draft.linkFormat = fmtRaw;
           draft.remoteBase = String(draft.remoteBase || draft.domain || "").trim().replace(/\/+$/, "");
           draft.remoteToken = String(draft.remoteToken || "").trim();
+          draft.storageMode = storageModeOf(draft);
+          draft.remotePublish = draft.storageMode === "vps";
+          draft.qiniuBucket = String(draft.qiniuBucket || "").trim();
+          draft.qiniuAccessKey = String(draft.qiniuAccessKey || "").trim();
+          draft.qiniuSecretKey = String(draft.qiniuSecretKey || "").trim();
+          draft.qiniuRegion = String(draft.qiniuRegion || "z1");
           if (draft.remotePublish && (!/^https?:\/\//i.test(draft.remoteBase) || !draft.remoteToken)) {
             showMessage(t("settings.remoteNeedToken"), 5000, "error");
+            return;
+          }
+          if (draft.storageMode === "qiniu" && (!draft.qiniuBucket || !draft.qiniuAccessKey || !draft.qiniuSecretKey)) {
+            showMessage(t("settings.qiniuNeedConfig"), 5000, "error");
             return;
           }
           const prevFooterBrand = s.footerBrand;
@@ -2577,6 +2847,31 @@ class StaticSharePlugin extends Plugin {
           }).catch(function (error) {
             const msg = (error && error.message) || String(error);
             if (box) box.textContent = t("settings.remoteFail", msg);
+            showMessage(msg, 5000, "error");
+          });
+        } else if (action === "testQiniu") {
+          const box = element.querySelector("[data-qiniu-result]");
+          const probeSettings = Object.assign({}, self.settings, {
+            storageMode: "qiniu",
+            domain: String(draft.domain || "").trim().replace(/\/+$/, ""),
+            pathPrefix: String(draft.pathPrefix || "public").trim(),
+            qiniuBucket: String(draft.qiniuBucket || "").trim(),
+            qiniuAccessKey: String(draft.qiniuAccessKey || "").trim(),
+            qiniuSecretKey: String(draft.qiniuSecretKey || "").trim(),
+            qiniuRegion: String(draft.qiniuRegion || "z1")
+          });
+          if (!qiniuConfigured(probeSettings)) {
+            if (box) { box.hidden = false; box.textContent = t("settings.qiniuNeedConfig"); }
+            showMessage(t("settings.qiniuNeedConfig"), 5000, "error");
+            return;
+          }
+          if (box) { box.hidden = false; box.textContent = t("settings.qiniuTesting"); }
+          qiniuProbe(probeSettings).then(function (result) {
+            if (box) box.textContent = t("settings.qiniuOk", result.url);
+            showMessage(t("settings.qiniuOk", result.url), 5000);
+          }).catch(function (error) {
+            const msg = (error && error.message) || String(error);
+            if (box) box.textContent = t("settings.qiniuFail", msg);
             showMessage(msg, 5000, "error");
           });
         } else if (action === "dismissNotice") {
@@ -2776,15 +3071,21 @@ class StaticSharePlugin extends Plugin {
       const pausedHtml = renderPausedPage();
       await putBytes("/data/public/" + slug + "/index.html", pausedHtml, false);
       page.paused = true;
-      if (remoteEnabled(this.settings)) {
+      const pauseRemote = remoteEnabled(this.settings);
+      const pauseQiniu = qiniuEnabled(this.settings);
+      if (pauseRemote || pauseQiniu) {
         try {
-          await remotePutBytes(this.settings, "/data/public/" + slug + "/index.html", pausedHtml, false);
+          if (pauseRemote) {
+            await remotePutBytes(this.settings, "/data/public/" + slug + "/index.html", pausedHtml, false);
+          } else {
+            await qiniuUploadBytes(this.settings, qiniuKeyOf(this.settings, "/data/public/" + slug + "/index.html"), pausedHtml);
+          }
           page.remote = true;
           page.remoteError = "";
         } catch (error) {
           page.remote = false;
           page.remoteError = (error && error.message) || String(error);
-          this.log("远程暂停失败: " + page.remoteError);
+          this.log((pauseQiniu ? "七牛暂停失败: " : "远程暂停失败: ") + page.remoteError);
           showMessage(t("share.remoteFail", page.remoteError), 6000, "error");
         }
       }
@@ -2883,6 +3184,14 @@ class StaticSharePlugin extends Plugin {
   confirmDelete(slug, page, rerender) {
     const self = this;
     this.confirmation(t("confirm.deleteTitle"), esc(t("confirm.deleteBody")), true, async function () {
+      if (qiniuEnabled(self.settings)) {
+        try {
+          await qiniuDeletePrefix(self.settings, qiniuKeyOf(self.settings, "/data/public/" + slug) + "/");
+        } catch (error) {
+          showMessage(t("error.qiniuDelete") + " " + ((error && error.message) || error), 7000, "error");
+          return;
+        }
+      }
       try {
         await removePath("/data/public/" + slug);
       } catch (error) {
@@ -2952,6 +3261,17 @@ class StaticSharePlugin extends Plugin {
             });
           } catch (error) {
             self.log("远程重命名失败: " + ((error && error.message) || error));
+          }
+        } else if (qiniuEnabled(self.settings)) {
+          try {
+            await qiniuMovePrefix(
+              self.settings,
+              qiniuKeyOf(self.settings, "/data/public/" + slug) + "/",
+              qiniuKeyOf(self.settings, "/data/public/" + next) + "/"
+            );
+          } catch (error) {
+            self.log("七牛重命名失败: " + ((error && error.message) || error));
+            showMessage(t("error.qiniuRename") + " " + ((error && error.message) || error), 6000, "error");
           }
         }
         const moved = self.state.pages[slug];
